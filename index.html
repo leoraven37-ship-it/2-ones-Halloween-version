@@ -1,0 +1,282 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>2 Ones</title>
+<meta name="claude:search" content="2 Ones is a top-down mansion hide-and-chase game. Collect 69 hidden spiders, skeletons and witch hats in a Halloween mansion while four ghosts chase you while Kenzie, Jackson, Leo and Jason try to stop you, with 5 hearts to lose. Play with arrow keys, WASD or by dragging on a phone.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: score bar, mansion view filling the rest, overlay cards for start, waking up, game over */
+:root{--bg:#14101f;--panel:#221a33;--fg:#f3ecdc;--dim:#a99fc0;--gold:#f2c14e;--heart:#e8455f;color-scheme:dark}
+html,body{height:100%}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font-family:'Inter',system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;touch-action:none;user-select:none}
+h1,h2,.num{font-family:'Cinzel',Georgia,serif}
+header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;justify-content:space-between;padding:8px max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px))}
+#hearts{font-size:22px;color:var(--heart);letter-spacing:3px}
+.num{color:var(--gold);font-size:20px;font-variant-numeric:tabular-nums}
+#room{color:var(--dim)}
+button{font:600 15px 'Inter',system-ui,sans-serif;background:var(--gold);color:#1d1400;border:0;border-radius:6px;padding:10px 20px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+#mute{background:var(--panel);color:var(--fg);padding:6px 12px;font-size:13px}
+#stage{position:relative;flex:1;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(10,7,18,.82);overflow:auto}
+.card{background:var(--panel);border-radius:12px;padding:20px;max-width:420px;width:100%;text-align:center;margin:auto}
+.card h1{font-size:44px;margin:0;color:var(--gold)}
+.card h2{margin:0 0 8px}
+.card p{line-height:1.5;margin:10px 0}
+.big{font-size:40px;display:flex;justify-content:center;gap:8px;color:var(--heart)}
+.gone{color:#4a4060}
+.crack{animation:crack 1.2s .4s both}
+@keyframes crack{0%{color:var(--heart);transform:none}40%{transform:scale(1.5) rotate(-12deg)}100%{color:#4a4060;transform:none}}
+@media (prefers-reduced-motion:reduce){.crack{animation:none;color:#4a4060}}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Inter:wght@400;600&display=swap">
+<header>
+  <span id="hearts" aria-label="Hearts"></span>
+  <span class="num" id="score">0/69</span>
+  <span id="room">Your bedroom</span>
+  <button id="mute" type="button">Sound on</button>
+</header>
+<div id="stage"><canvas id="c"></canvas><div id="overlay"></div></div>
+<script>
+const RW=9,RH=8,COLS=4,ROWS=3,W=COLS*(RW+1)+1,H=ROWS*(RH+1)+1,TOTAL=69;
+const NAMES=['Your bedroom','Library','Gallery','Attic stairs','Music room','Ballroom','Dining hall','Study','Cellar','Kitchen','Conservatory','Trophy room'];
+const FLOORS=['#3b2d52','#3a2b2b','#2c3347','#35302a','#2b3a3a','#402c3c','#3d3326','#2e2f42','#2a2e2e','#38362f','#27382c','#3d2a2a'];
+const map=[];
+for(let y=0;y<H;y++){map.push([]);for(let x=0;x<W;x++)map[y][x]=(x%(RW+1)===0||y%(RH+1)===0)?1:0;}
+for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+  const ox=c*(RW+1)+1,oy=r*(RH+1)+1;
+  if(c<COLS-1){map[oy+3][ox+RW]=0;map[oy+4][ox+RW]=0;}
+  if(r<ROWS-1){map[oy+RH][ox+3]=0;map[oy+RH][ox+4]=0;}
+  const i=r*COLS+c; if(!i)continue;
+  const sets=[[[2,2],[6,2],[2,5],[6,5]],[[2,2],[3,2],[5,5],[6,5]],[[4,3],[4,4],[5,3],[5,4]],[[2,2],[2,3],[6,4],[6,5]]];
+  for(const[fx,fy]of sets[i%4])map[oy+fy][ox+fx]=2;
+}
+const roomOf=(x,y)=>Math.min(ROWS-1,Math.max(0,Math.floor((y-.5)/(RH+1))))*COLS+Math.min(COLS-1,Math.max(0,Math.floor((x-.5)/(RW+1))));
+const solid=(x,y)=>{const t=map[Math.floor(y)]?.[Math.floor(x)];return t===undefined||t>0;};
+const inBed=(x,y)=>x<RW+1&&y<RH+1;
+const BED={x:2.5,y:2.5};
+const rnd=a=>a[Math.random()*a.length|0];
+const open=[];for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++)if(!map[y][x]&&!inBed(x,y))open.push({x:x+.5,y:y+.5});
+
+let P,items,got,hearts,foes,fakes,state='start',clock=0,safe=0,slow=0;
+
+function newGame(){
+  const pool=open.slice();items=[];
+  // every room gets a few, the rest are scattered
+  for(let i=1;i<12;i++)for(let k=0;k<4;k++)items.push(take(pool,p=>roomOf(p.x,p.y)===i));
+  while(items.length<TOTAL)items.push(take(pool,()=>true));
+  got=0;hearts=5;respawn();
+}
+function take(pool,ok){const c=pool.filter(ok),p=rnd(c);pool.splice(pool.indexOf(p),1);return{...p,hue:Math.random()*360,kind:Math.random()*3|0};}
+function respawn(){
+  P={...BED};safe=2;slow=0;fakes=[];
+  const mk=(name,color,x,y,speed)=>({name,color,x,y,speed,path:[],think:0,alert:0,see:0,fake:6});
+  foes=[mk('Kenzie','#ff8a5c',35.5,4.5,2.7),mk('Jackson','#5cc8ff',25.5,13.5,2.6),mk('Leo','#8ee36b',5.5,22.5,2.4),mk('Jason','#e27bff',35.5,22.5,1.8)];
+}
+function bfs(a,b){
+  const s=(a.y|0)*W+(a.x|0),g=(b.y|0)*W+(b.x|0),from=new Map([[s,-1]]),q=[s];
+  for(let h=0;h<q.length&&!from.has(g);h++){const n=q[h];for(const d of[1,-1,W,-W]){const m=n+d,x=m%W,y=m/W|0;if(!from.has(m)&&map[y]?.[x]===0&&!inBed(x,y)){from.set(m,n);q.push(m);}}}
+  const path=[];if(from.has(g))for(let n=g;n!==s;n=from.get(n))path.push({x:n%W+.5,y:(n/W|0)+.5});
+  return path.reverse();
+}
+function sees(a,b){
+  const d=Math.hypot(b.x-a.x,b.y-a.y),n=Math.ceil(d*4);
+  for(let i=1;i<n;i++)if(solid(a.x+(b.x-a.x)*i/n,a.y+(b.y-a.y)*i/n))return false;
+  return true;
+}
+function busiest(){const n=Array(12).fill(0);items.forEach(i=>n[roomOf(i.x,i.y)]++);return n.indexOf(Math.max(...n));}
+
+function updateFoe(f,dt,moving){
+  const d=Math.hypot(P.x-f.x,P.y-f.y),hidden=inBed(P.x,P.y),view=!hidden&&d<7&&sees(f,P);
+  if(f.name==='Jason'){f.see=view?f.see+dt:0;if(f.see>1.2)f.alert=4;}
+  else if(view)f.alert=f.name==='Jackson'?3:2.5;
+  if(f.name==='Kenzie'&&moving&&!hidden&&d<8)f.alert=Math.max(f.alert,1.5);
+  if(hidden)f.alert=0;
+  f.alert-=dt;f.think-=dt;
+  const hunting=f.alert>0;
+  if(f.think<=0||(!hunting&&!f.path.length)){
+    f.think=.4;
+    if(hunting)f.path=bfs(f,P);
+    else if(!f.path.length){
+      let room=f.name==='Jackson'?busiest():null;
+      const c=room===null?open:open.filter(p=>roomOf(p.x,p.y)===room);
+      f.path=bfs(f,rnd(c));
+    }
+  }
+  if(f.name==='Leo'&&(f.fake-=dt)<=0&&!inBed(f.x,f.y)){f.fake=9;fakes.push({x:(f.x|0)+.5,y:(f.y|0)+.5});if(fakes.length>5)fakes.shift();}
+  let step=(hunting?(f.name==='Jason'?3.9:f.speed+.6):f.speed)*dt;
+  while(step>0&&f.path.length){
+    const t=f.path[0],dx=t.x-f.x,dy=t.y-f.y,l=Math.hypot(dx,dy);
+    if(l<=step){f.x=t.x;f.y=t.y;f.path.shift();step-=l;}else{f.x+=dx/l*step;f.y+=dy/l*step;step=0;}
+  }
+}
+const R=.3;
+const blocked=(x,y)=>solid(x-R,y-R)||solid(x+R,y-R)||solid(x-R,y+R)||solid(x+R,y+R);
+function slide(axis,amt){
+  const n={...P};n[axis]+=amt;
+  if(!blocked(n.x,n.y)){P=n;return;}
+  // nudge around corners so doorways are easy to get through
+  const o=axis==='x'?'y':'x';
+  for(const s of[1,-1]){const m={...n};m[o]+=s*.4;if(!blocked(m.x,m.y)){const k={...P};k[o]+=s*Math.abs(amt);if(!blocked(k.x,k.y))P=k;return;}}
+}
+
+const keys={};let drag=null;
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=1;if(e.key.startsWith('Arrow'))e.preventDefault();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0);
+addEventListener('blur',()=>{for(const k in keys)keys[k]=0;drag=null;});
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,dx:0,dy:0};cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(drag){drag.dx=e.clientX-drag.x;drag.dy=e.clientY-drag.y;}});
+cv.addEventListener('pointerup',()=>drag=null);cv.addEventListener('pointercancel',()=>drag=null);
+
+function update(dt){
+  clock+=dt;safe-=dt;slow-=dt;
+  let dx=(keys.arrowright||keys.d||0)-(keys.arrowleft||keys.a||0),dy=(keys.arrowdown||keys.s||0)-(keys.arrowup||keys.w||0);
+  if(drag&&Math.hypot(drag.dx,drag.dy)>10){dx=drag.dx;dy=drag.dy;}
+  const l=Math.hypot(dx,dy),v=(slow>0?2.4:4.6)*dt;
+  if(l){slide('x',dx/l*v);slide('y',dy/l*v);}
+  items=items.filter(i=>{if(Math.hypot(i.x-P.x,i.y-P.y)<.65){got++;blip(660+got*8);return false;}return true;});
+  fakes=fakes.filter(i=>{if(Math.hypot(i.x-P.x,i.y-P.y)<.6){slow=2.5;blip(120);foes.forEach(f=>f.alert=Math.max(f.alert,2));return false;}return true;});
+  hud();
+  if(got>=TOTAL)return win();
+  for(const f of foes){updateFoe(f,dt,!!l);if(safe<=0&&!inBed(P.x,P.y)&&Math.hypot(P.x-f.x,P.y-f.y)<.65)return die(f.name);}
+}
+function hud(){
+  document.getElementById('hearts').textContent='♥'.repeat(hearts)+'♡'.repeat(5-hearts);
+  document.getElementById('score').textContent=got+'/'+TOTAL;
+  const i=roomOf(P.x,P.y),n=items.filter(a=>roomOf(a.x,a.y)===i).length;
+  document.getElementById('room').textContent=NAMES[i]+(i?' · '+n+' here':' · safe');
+}
+const ov=document.getElementById('overlay');
+function card(html,label,fn){
+  ov.innerHTML='<div class="card">'+html+'<button type="button">'+label+'</button></div>';ov.hidden=false;
+  const b=ov.querySelector('button');
+  setTimeout(()=>b.onclick=()=>{startAudio();ov.hidden=true;drag=null;for(const k in keys)keys[k]=0;fn();state='play';b.blur();},400);
+}
+function die(who){
+  state='dead';hearts--;hud();blip(80);
+  if(!hearts)return card('<h2>Game Over</h2><div class="big">'+'<span class="gone">♡</span>'.repeat(4)+'<span class="crack">💔</span></div><p>'+who+' got you. You found '+got+' of 69 goodies.</p><p>Next time you start with 0, and they are hidden in new places.</p>','Start again',newGame);
+  let h='';for(let i=0;i<5;i++)h+=i<hearts?'<span>♥</span>':i===hearts?'<span class="crack">💔</span>':'<span class="gone">♡</span>';
+  card('<h2>You wake up in your bed</h2><div class="big">'+h+'</div><p>'+who+' got you. You still have <b>'+got+'/69</b> goodies.</p>'+(hearts===1?'<p><b>This is your last heart.</b></p>':''),'Get up',respawn);
+}
+function win(){state='won';card('<h2>You win!</h2><p>You found all 69 goodies with '+hearts+' heart'+(hearts>1?'s':'')+' left.</p>','Play again',newGame);}
+
+// music
+let ac,out,nextNote=0,beat=0,muted=false;
+function startAudio(){
+  try{if(!ac){ac=new AudioContext();out=ac.createGain();out.gain.value=muted?0:1;out.connect(ac.destination);nextNote=ac.currentTime;setInterval(music,100);}ac.resume();}catch(e){}
+}
+function tone(f,t,len,vol,type){const o=ac.createOscillator(),a=ac.createGain();o.type=type;o.frequency.value=f;a.gain.setValueAtTime(vol,t);a.gain.exponentialRampToValueAtTime(.001,t+len);o.connect(a);a.connect(out);o.start(t);o.stop(t+len);}
+function music(){
+  if(state!=='play'){nextNote=ac.currentTime+.1;return;}
+  const last=hearts===1;
+  while(nextNote<ac.currentTime+.25){
+    const tune=last?[220,233,262,233,220,311,294,233]:[220,262,330,262,208,262,330,294];
+    tone(tune[beat%8],nextNote,last?.25:.6,last?.08:.05,last?'sawtooth':'triangle');
+    if(beat%4===0)tone(beat%8?104:110,nextNote,1.2,.08,'sine');
+    if(last&&beat%2===0){tone(60,nextNote,.15,.35,'sine');tone(55,nextNote+.14,.15,.25,'sine');}
+    nextNote+=last?.21:.45;beat++;
+  }
+}
+function blip(f){if(ac)tone(f,ac.currentTime,.18,.12,'square');}
+document.getElementById('mute').onclick=e=>{muted=!muted;if(out)out.gain.value=muted?0:1;e.target.textContent=muted?'Sound off':'Sound on';e.target.blur();};
+
+function draw(){
+  const w=cv.clientWidth,h=cv.clientHeight,d=devicePixelRatio||1;
+  if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);}
+  g.setTransform(d,0,0,d,0,0);g.fillStyle='#08060e';g.fillRect(0,0,w,h);
+  const T=Math.max(28,Math.min(w,h)/13),cl=(v,view,size)=>size*T<view?(size*T-view)/2:Math.max(0,Math.min(size*T-view,v*T-view/2));
+  const cx=cl(P.x,w,W),cy=cl(P.y,h,H);
+  g.save();g.translate(-cx,-cy);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const t=map[y][x];
+    g.fillStyle=t===1?'#6b5a86':FLOORS[roomOf(x+.5,y+.5)];g.fillRect(x*T,y*T,T+1,T+1);
+    if(t===2){g.fillStyle='#7a4f32';g.fillRect(x*T+2,y*T+2,T-4,T-4);}
+  }
+  g.fillStyle='#f3ecdc';g.fillRect(1.2*T,1.2*T,2.6*T,1.9*T);g.fillStyle='#e8455f';g.fillRect(2.3*T,1.2*T,1.5*T,1.9*T);
+  g.textAlign='center';g.textBaseline='middle';
+  g.font='700 '+T*.6+'px Cinzel,Georgia,serif';g.fillStyle='rgba(243,236,220,.3)';
+  NAMES.forEach((n,i)=>g.fillText(n,((i%COLS)*(RW+1)+5.5)*T,((i/COLS|0)*(RH+1)+1.5)*T));
+  const dot=(x,y,r,c)=>{g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill();};
+  const tri=(x,y,hw,ht)=>{g.beginPath();g.moveTo(x,y-ht);g.lineTo(x+hw,y);g.lineTo(x-hw,y);g.fill();};
+  const line=(c,w,pts)=>{g.strokeStyle=c;g.lineWidth=w;g.beginPath();pts.forEach(([x1,y1,x2,y2])=>{g.moveTo(x1,y1);g.lineTo(x2,y2);});g.stroke();};
+  const spider=(x,y,r,c)=>{
+    const legs=[];for(const d of[-1,1])for(let k=0;k<4;k++){const ly=y+(k-1.5)*r*.45;legs.push([x,y,x+d*r*1.1,ly-r*.4],[x+d*r*1.1,ly-r*.4,x+d*r*1.6,ly+r*.25]);}
+    line(c,Math.max(1,r*.18),legs);dot(x,y,r*.7,c);dot(x,y-r*.65,r*.42,c);dot(x-r*.16,y-r*.75,r*.12,'#fff');dot(x+r*.16,y-r*.75,r*.12,'#fff');
+  };
+  // a jack-o-lantern in the middle of every room, a web and hanging spider in the corner
+  for(let i=0;i<12;i++){
+    const ox=(i%COLS)*(RW+1)+1,oy=(i/COLS|0)*(RH+1)+1,x=(ox+4.5)*T,y=(oy+4)*T;
+    g.fillStyle='#3f7d32';g.fillRect(x-T*.14,y-T*1.15,T*.28,T*.45);
+    dot(x-T*.55,y,T*.72,'#d9661a');dot(x+T*.55,y,T*.72,'#d9661a');dot(x,y,T*.85,'#f57c1f');
+    g.fillStyle=(i+(clock*3|0))%5?'#ffe27a':'#ffb53d';
+    tri(x-T*.42,y-T*.08,T*.2,T*.32);tri(x+T*.42,y-T*.08,T*.2,T*.32);
+    g.beginPath();g.moveTo(x-T*.65,y+T*.2);[[-.35,.38],[-.15,.26],[0,.42],[.15,.26],[.35,.38],[.65,.2],[.35,.65],[-.35,.65]].forEach(([a,b])=>g.lineTo(x+a*T,y+b*T));g.fill();
+    const wx=ox*T,wy=oy*T,web=[];
+    for(let k=0;k<4;k++){const a=k*Math.PI/6;web.push([wx,wy,wx+Math.cos(a)*T*2,wy+Math.sin(a)*T*2]);}
+    for(const r of[.7,1.3,1.9])for(let k=0;k<3;k++){const a=k*Math.PI/6,b=a+Math.PI/6;web.push([wx+Math.cos(a)*r*T,wy+Math.sin(a)*r*T,wx+Math.cos(b)*r*T,wy+Math.sin(b)*r*T]);}
+    line('rgba(235,235,245,.35)',1,web);
+    const sx=(ox+7.8)*T,sy=(oy+1.3+Math.sin(clock*1.5+i)*.4)*T;
+    line('rgba(235,235,245,.35)',1,[[sx,wy,sx,sy]]);spider(sx,sy,T*.2,'#08060c');
+  }
+  const goodie=a=>{
+    const x=a.x*T,y=a.y*T+Math.sin(clock*3+a.x)*2,s=T*.27;
+    dot(x,y,s*1.5,'rgba(190,255,120,.18)');
+    if(a.kind===0)spider(x,y+s*.2,s,'#a45cf0');
+    else if(a.kind===1){ // skeleton
+      const c='#f2efe2';
+      line(c,s*.22,[[x,y-s*.3,x,y+s*.6],[x-s*.55,y,x+s*.55,y],[x-s*.4,y+s*.28,x+s*.4,y+s*.28],[x,y+s*.6,x-s*.6,y+s*1.3],[x,y+s*.6,x+s*.6,y+s*1.3],[x-s*.55,y,x-s*.9,y+s*.5],[x+s*.55,y,x+s*.9,y+s*.5]]);
+      dot(x,y-s*.75,s*.55,c);dot(x-s*.2,y-s*.8,s*.14,'#14101f');dot(x+s*.2,y-s*.8,s*.14,'#14101f');
+    }else{ // witch hat
+      g.fillStyle='#1a1224';g.strokeStyle='#b98cff';g.lineWidth=1.5;
+      g.beginPath();g.moveTo(x-s*1.3,y+s*.8);g.lineTo(x-s*.65,y+s*.65);g.lineTo(x+s*.2,y-s*1.3);g.lineTo(x+s*.65,y+s*.65);g.lineTo(x+s*1.3,y+s*.8);g.closePath();g.fill();g.stroke();
+      g.fillStyle='#f57c1f';g.fillRect(x-s*.55,y+s*.25,s*1.1,s*.3);
+    }
+  };
+  // glowing lights along the walls
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(map[y][x]===1)dot((x+.5)*T,(y+.5)*T,T*.12,['#f57c1f','#a45cf0','#8ee36b'][(x+y+(clock*2|0))%3]);
+  items.forEach(goodie);
+  // Leo's fakes: rotten candy
+  fakes.forEach(a=>{const x=a.x*T,y=a.y*T;g.fillStyle='#6d7a3a';g.beginPath();g.moveTo(x,y);g.lineTo(x-T*.35,y-T*.18);g.lineTo(x-T*.35,y+T*.18);g.lineTo(x,y);g.lineTo(x+T*.35,y-T*.18);g.lineTo(x+T*.35,y+T*.18);g.fill();dot(x,y,T*.17,'#8a9a4a');});
+  const ghost=(p,color,label)=>{
+    const x=p.x*T,y=p.y*T+Math.sin(clock*4+p.speed*9)*3,r=T*.4;
+    g.globalAlpha=.9;g.fillStyle=color;g.beginPath();g.arc(x,y-r*.2,r,Math.PI,0);g.lineTo(x+r,y+r);
+    for(let k=1;k<=6;k++)g.lineTo(x+r-k*r/3,y+r-(k%2)*r*.35);
+    g.fill();g.globalAlpha=1;
+    dot(x-r*.35,y-r*.3,r*.2,'#14101f');dot(x+r*.35,y-r*.3,r*.2,'#14101f');dot(x,y+r*.2,r*.17,'#14101f');
+    g.font='600 '+T*.36+'px Inter,sans-serif';g.fillStyle='#fff';g.fillText(label,x,y-T*.8);
+  };
+  const person=(p,color,label)=>{
+    g.fillStyle=color;g.beginPath();g.arc(p.x*T,p.y*T,T*.36,0,7);g.fill();
+    g.fillStyle='#14101f';g.fillRect((p.x-.17)*T,(p.y-.12)*T,T*.09,T*.12);g.fillRect((p.x+.08)*T,(p.y-.12)*T,T*.09,T*.12);
+    g.font='600 '+T*.36+'px Inter,sans-serif';g.fillStyle='#fff';g.fillText(label,p.x*T,(p.y-.62)*T);
+  };
+  foes.forEach(f=>ghost(f,f.color,f.name+(f.alert>0?' !':'')));
+  g.globalAlpha=safe>0&&Math.sin(clock*20)>0?.4:1;person(P,'#f2c14e','You');g.globalAlpha=1;
+  g.restore();
+  // darkness around your lantern
+  const px=P.x*T-cx,py=P.y*T-cy,dark=g.createRadialGradient(px,py,T*4,px,py,T*11);
+  dark.addColorStop(0,'rgba(6,4,12,0)');dark.addColorStop(1,'rgba(6,4,12,.75)');g.fillStyle=dark;g.fillRect(0,0,w,h);
+  g.fillStyle='rgba(20,8,30,.85)';
+  for(let i=0;i<7;i++){
+    const x=(i*211+clock*(30+i*6))%(w+40)-20,y=(i*97)%h+Math.sin(clock*2+i)*18,f=Math.sin(clock*12+i)*5;
+    g.beginPath();g.moveTo(x,y);g.lineTo(x-14,y-f-3);g.lineTo(x-8,y+3);g.lineTo(x,y+5);g.lineTo(x+8,y+3);g.lineTo(x+14,y-f-3);g.fill();
+  }
+  // map with goodies left per room
+  const mw=Math.min(132,w*.34),cw=mw/COLS,ch=cw*.8,mx=w-mw-10,my=10;
+  g.font='600 11px Inter,sans-serif';
+  for(let i=0;i<12;i++){
+    const x=mx+(i%COLS)*cw,y=my+(i/COLS|0)*ch,n=items.filter(a=>roomOf(a.x,a.y)===i).length;
+    g.fillStyle=i===roomOf(P.x,P.y)?'rgba(242,193,78,.9)':'rgba(34,26,51,.85)';g.fillRect(x+1,y+1,cw-2,ch-2);
+    g.fillStyle=i===roomOf(P.x,P.y)?'#1d1400':'#f3ecdc';g.fillText(i?(n||'✓'):'🛏',x+cw/2,y+ch/2);
+  }
+  if(drag){g.strokeStyle='rgba(255,255,255,.5)';g.lineWidth=2;const r=cv.getBoundingClientRect();g.beginPath();g.arc(drag.x-r.left,drag.y-r.top,34,0,7);g.stroke();}
+}
+let prev=0;
+function loop(t){const dt=Math.min(.05,(t-prev)/1000||0);prev=t;if(state==='play')update(dt);draw();requestAnimationFrame(loop);}
+newGame();hud();
+card('<h1>2 Ones</h1><p>Find all <b>69 Halloween goodies</b> (spiders, skeletons and witch hats) hidden around the mansion.</p><p>The ghosts of Kenzie, Jackson, Leo and Jason are trying to stop you. One touch and you lose a heart. You have <b>5</b>.</p><p>Move with the arrow keys or WASD, or drag on the screen. Your bedroom is safe.</p>','Play',()=>{});
+requestAnimationFrame(loop);
+</script>
+
+</body></html>
